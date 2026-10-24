@@ -36,4 +36,5 @@ _papers/
 .test/
 results/
 scripts/
+.serena/
 # data/ will be the tracked version
