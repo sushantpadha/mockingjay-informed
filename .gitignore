@@ -35,4 +35,5 @@ compile_commands.json
 _papers/
 .test/
 results/
+scripts/
 # data/ will be the tracked version
