@@ -30,3 +30,9 @@ compile_commands.json
 
 .vscode/
 **/.DS_Store
+
+# custom
+_papers/
+.test/
+results/
+# data/ will be the tracked version
