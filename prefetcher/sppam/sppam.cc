@@ -265,13 +265,14 @@ void sppam::Sppam_Module::remove_from_llc_pagemap(champsim::address addr) {
 
 std::pair<sppam::Sppam_Module::page,bool> sppam::Sppam_Module::get_prev_page(uint32_t stream_id, page current_vpn) {
   //check cpt table
-  stream_id = stream_id & BERTI_STREAM_ID_MASK;
-  if(stream_id == 0)
+  // ! fix1 stream_id and direction bit seperately
+  const auto _stream_id = stream_id & BERTI_STREAM_ID_MASK;
+  if(_stream_id == 0)
     return {page{},true};
 
   bool direction = (stream_id & (1<<BERTI_DIRECTION_BIT)) != 0;
 
-  auto temp_cpt = cross_page_tracker_type{stream_id,current_vpn};
+  auto temp_cpt = cross_page_tracker_type{_stream_id,current_vpn};
   auto cpt_entry = cpt_table.check_hit(temp_cpt);
 
   if(cpt_entry.has_value()) {
@@ -421,7 +422,8 @@ void sppam::Sppam_Module::scrape_region(champsim::address addr) {
         //if(region->access_map.at(i) == false)
         //  continue;
         access_pattern = 0;
-        for(std::size_t j = i; j < i + PATTERN_SIZE*2 && j < region->access_map.size(); j++) {
+        // ! fix2 j loops over shadow_access_map
+        for(std::size_t j = i; j < i + PATTERN_SIZE*2 && j < shadow_access_map.size(); j++) {
           access_pattern = (access_pattern << 1) | (uint64_t(shadow_access_map.at(j)));
         }
         //grab each power of two pattern as well
@@ -448,7 +450,8 @@ void sppam::Sppam_Module::scrape_region(champsim::address addr) {
         //if(region->access_map.at(i) == false)
         //  continue;
         access_pattern = 0;
-        for(int64_t j = i; j > i - int64_t(PATTERN_SIZE*2) && j >= (PATTERN_SIZE*2 - 1); j--) {
+        // ! fix 3
+        for(int64_t j = i; j > i - int64_t(PATTERN_SIZE*2) && j >= 0; j--) {
           access_pattern = (access_pattern << 1) | (uint64_t(shadow_access_map.at(j)));
         }
         //grab each power of two pattern as well
@@ -679,7 +682,9 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
         }
         
         //if momentum is negative
-        current_usefulness = global_usefulness_index / 16.0;
+        // ! fix4 correct formula
+        // current_usefulness = global_usefulness_index / 16.0;
+        current_usefulness = use_pattern_confidence() ? 15 : global_usefulness_index;
         if(DO_NEGATIVE && (momentum < BACKWARD_MOMENTUM_MIN)) {
           order = 0;
           //for all pattern sizes
