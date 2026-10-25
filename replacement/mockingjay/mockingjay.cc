@@ -2,10 +2,37 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <random>
+#include <set>
 #include <utility>
 
 #include "champsim.h"
+
+// ! diag MJ_DIAG=1 (environment) prints per-access-type counters at exit (after warmup)
+static const bool mj_diag = [] {
+  const char* env = std::getenv("MJ_DIAG");
+  return env != nullptr && *env != '0';
+}();
+
+struct mj_diag_counters {
+  uint64_t hits[4]{}, fills[4]{}, bypasses[4]{}, unknown_sig_fills[4]{}; // by access type: LOAD, RFO, PREFETCH, WRITE
+  std::set<uint64_t> signatures[4];
+  size_t rdp_entries = 0;
+
+  ~mj_diag_counters()
+  {
+    if (!mj_diag)
+      return;
+    const char* names[4] = {"LOAD", "RFO", "PREFETCH", "WRITE"};
+    for (int t = 0; t < 4; t++)
+      fprintf(stderr, "MJDIAG %-8s hits=%lu fills=%lu bypass=%lu unknown_sig_fills=%lu distinct_sigs=%zu\n", names[t], hits[t], fills[t], bypasses[t],
+              unknown_sig_fills[t], signatures[t].size());
+    fprintf(stderr, "MJDIAG rdp_entries=%zu\n", rdp_entries);
+  }
+};
+static mj_diag_counters diag;
 
 // ! 3MB, 12-way, 4096-set LLC for DPC4
 // ! nwd = not well defined in DPC4 LLC
@@ -69,6 +96,23 @@ void mockingjay::on_hit_or_fill(uint32_t triggering_cpu, long set, long way, cha
     const auto full_addr = _full_addr.to<uint64_t>();
     const auto pc = ip.to<uint64_t>();
     const auto cpu = triggering_cpu;
+
+    if (mj_diag && !intern_->warmup) {
+      const int t = std::min(static_cast<int>(type), 3);
+      if (hit) {
+        diag.hits[t]++;
+      } else if (way == NUM_WAY) {
+        diag.bypasses[t]++;
+      } else {
+        diag.fills[t]++;
+        if (type != access_type::WRITE) {
+          const auto sig = get_pc_signature(pc, false, type == access_type::PREFETCH, cpu);
+          diag.signatures[t].insert(sig);
+          diag.unknown_sig_fills[t] += !rdp.count(sig);
+        }
+      }
+      diag.rdp_entries = rdp.size();
+    }
 
     // dirty line always set to least caching priority
     if (type == access_type::WRITE) {
