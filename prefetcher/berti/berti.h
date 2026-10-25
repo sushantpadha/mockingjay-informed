@@ -20,6 +20,7 @@ typedef struct __l1d_current_page_entry {
   int berti[L1D_CURRENT_PAGES_TABLE_NUM_BERTI];          // 70 bits
   unsigned berti_ctr[L1D_CURRENT_PAGES_TABLE_NUM_BERTI]; // 60 bits
   uint64_t last_burst;                                   // 6 bits
+  uint64_t last_burst_ip;                                // ! fix3
   uint64_t lru;                                          // 6 bits
 } l1d_current_page_entry;
 

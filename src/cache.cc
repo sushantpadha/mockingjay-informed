@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
 #include <numeric>
 #include <fmt/core.h>
@@ -150,6 +151,7 @@ auto CACHE::fill_block(mshr_type mshr, uint32_t metadata) -> BLOCK
   to_fill.v_address = mshr.v_address;
   to_fill.data = mshr.data_promise->data;
   to_fill.pf_metadata = metadata;
+  to_fill.ip = mshr.ip; // ! fix2
 
   return to_fill;
 }
@@ -589,6 +591,17 @@ long CACHE::invalidate_entry(champsim::address inval_addr)
 
 bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata)
 {
+  return prefetch_line(pf_addr, fill_this_level, prefetch_metadata, champsim::address{});
+}
+
+// ! fix1 PF_IP_ZERO=1 (environment) sends ip 0 with every prefetch, like ChampSim before this change; for A/B runs
+static const bool pf_ip_zero = [] {
+  const char* env = std::getenv("PF_IP_ZERO");
+  return env != nullptr && *env != '0';
+}();
+
+bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata, champsim::address ip)
+{
   ++sim_stats.pf_requested;
 
   if (std::size(internal_PQ) >= PQ_SIZE) {
@@ -597,6 +610,7 @@ bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint3
 
   request_type pf_packet;
   pf_packet.type = access_type::PREFETCH;
+  pf_packet.ip = pf_ip_zero ? champsim::address{} : ip; // ! fix1
   pf_packet.pf_metadata = prefetch_metadata;
   pf_packet.cpu = cpu;
   pf_packet.address = pf_addr;

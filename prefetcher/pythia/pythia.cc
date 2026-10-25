@@ -60,7 +60,7 @@ uint32_t pythia::prefetcher_cache_operate(champsim::address addr, champsim::addr
   /* issue prefetches */
   for (uint32_t addr_index = 0; addr_index < pref_addr.size(); ++addr_index) {
     champsim::address pf_addr{pref_addr[addr_index]};
-    intern_->prefetch_line(pf_addr, true, 0);
+    intern_->prefetch_line(pf_addr, true, 0, ip);
   }
 
   return 0;

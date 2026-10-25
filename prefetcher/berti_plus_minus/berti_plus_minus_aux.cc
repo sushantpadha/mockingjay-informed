@@ -40,6 +40,7 @@ void berti_plus_minus::l1d_init_current_pages_table()
     l1d_current_pages_table[i].ip = 0;
     l1d_current_pages_table[i].u_vector = 0; // not valid
     l1d_current_pages_table[i].last_burst = 0;
+    l1d_current_pages_table[i].last_burst_ip = 0;
     l1d_current_pages_table[i].lru = i;
   }
 }
@@ -106,6 +107,7 @@ void berti_plus_minus::l1d_add_current_pages_table(uint64_t index, uint64_t page
     l1d_current_pages_table[index].berti_ctr[i] = 0;
   }
   l1d_current_pages_table[index].last_burst = 0;
+  l1d_current_pages_table[index].last_burst_ip = 0;
 }
 
 uint64_t berti_plus_minus::l1d_update_demand_current_pages_table(uint64_t index, uint64_t offset)

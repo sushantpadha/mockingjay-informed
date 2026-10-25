@@ -31,6 +31,8 @@ struct cache_block {
   champsim::address data{};
 
   uint32_t pf_metadata = 0;
+
+  champsim::address ip{}; // ! fix2 ip of the filling access
 };
 } // namespace champsim
 

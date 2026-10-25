@@ -340,7 +340,7 @@ uint32_t sppam::prefetcher_cache_fill(champsim::address addr, long set, long way
   } else {
     //prefetch victim into LLC
     if(engine.DO_VICTIM_PREFETCH && evicted_addr != champsim::address{})
-      prefetch_line(evicted_addr,false,0);
+      prefetch_line(evicted_addr, false, 0, intern_->block[set * intern_->NUM_WAY + way].ip); // ! fix2 old block still installed here
 
     if(engine.SCRAPE_ON_EVICT)
       engine.scrape_region(evicted_addr);
@@ -620,7 +620,7 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
                     }
                     if(!check_pagemap(champsim::address{pos_step_addr},true)) {
                       if((pf_issued < free_space) || ((DO_LLC_PREFETCH && !check_llc_pagemap(pos_step_addr)) || !USE_LLC_MAP)) { //filter LLC prefetches
-                        if(bool prefetch_success = intern_->prefetch_line(pos_step_addr, pf_issued < free_space, metadata_in); prefetch_success) {
+                        if(bool prefetch_success = intern_->prefetch_line(pos_step_addr, pf_issued < free_space, metadata_in, ip); prefetch_success) {
                           if((!in_warmup) && DO_DEBUG)
                           fmt::print("\t\t\tPrefetched: {} LLC: {}\n",pos_step_addr, pf_issued < free_space);
                           //fmt::print("AMPM Prefetched: {} Metadata: {}\n",pos_step_addr,metadata_in);
@@ -755,7 +755,7 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
                     }
                     if(!check_pagemap(champsim::address{neg_step_addr},true)) {
                       if((pf_issued < free_space) || ((DO_LLC_PREFETCH && !check_llc_pagemap(neg_step_addr)) || !USE_LLC_MAP)) {
-                        if(bool prefetch_success = intern_->prefetch_line(neg_step_addr, pf_issued < free_space, metadata_in); prefetch_success) {
+                        if(bool prefetch_success = intern_->prefetch_line(neg_step_addr, pf_issued < free_space, metadata_in, ip); prefetch_success) {
                           //fmt::print("AMPM Prefetched: {} Metadata: {}\n",neg_step_addr,metadata_in);
                           if(pf_issued < free_space)
                             add_to_pagemap(neg_step_addr,true,ip,neg_prefetch_pattern,page{},false,get_sample_type(set));
@@ -818,7 +818,7 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
         // found something that we should prefetch
         if (block_addr != champsim::block_number{pos_step_addr}) {
           champsim::address pf_addr{pos_step_addr};
-          if (bool prefetch_success = intern_->prefetch_line(pf_addr, intern_->get_mshr_occupancy_ratio() < 0.5, metadata_in); prefetch_success) {
+          if (bool prefetch_success = intern_->prefetch_line(pf_addr, intern_->get_mshr_occupancy_ratio() < 0.5, metadata_in, ip); prefetch_success) {
             //fmt::print("AMPM Prefetched: {} Metadata: {}\n",pf_addr,metadata_in);
             add_to_pagemap(champsim::address{pos_step_addr},true,ip,0,page{},false,get_sample_type(set));
             prefetches_issued++;
