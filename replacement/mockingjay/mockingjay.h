@@ -54,6 +54,10 @@ struct mockingjay : public champsim::modules::replacement {
                    champsim::address, access_type);
   void update_replacement_state(uint32_t, long, long, champsim::address, champsim::address, champsim::address,
                                 access_type, uint8_t);
+  void replacement_cache_fill(uint32_t, long, long, champsim::address, champsim::address, champsim::address,
+                              access_type);
+  void on_hit_or_fill(uint32_t, long, long, champsim::address, champsim::address, champsim::address,
+                      access_type, uint8_t);
 
   // use this function to print out your own stats at the end of simulation
   void replacement_final_stats() {}

@@ -51,7 +51,20 @@ mockingjay::mockingjay(CACHE* cache) : replacement(cache),
 // new: uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip
 //      champsim::address victim_addr, access_type type, uint8_t hit
 
-void mockingjay::update_replacement_state(uint32_t triggering_cpu, long set, long way, champsim::address _full_addr, champsim::address ip, champsim::address victim_addr, access_type type, uint8_t hit)
+// ChampSim calls this on every lookup, hits and misses (because replacement_cache_fill exists)
+void mockingjay::update_replacement_state(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip, champsim::address victim_addr, access_type type, uint8_t hit)
+{
+  if (hit)
+    on_hit_or_fill(triggering_cpu, set, way, full_addr, ip, victim_addr, type, 1);
+}
+
+// ! this is needed to track fills
+void mockingjay::replacement_cache_fill(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip, champsim::address victim_addr, access_type type)
+{
+  on_hit_or_fill(triggering_cpu, set, way, full_addr, ip, victim_addr, type, 0);
+}
+
+void mockingjay::on_hit_or_fill(uint32_t triggering_cpu, long set, long way, champsim::address _full_addr, champsim::address ip, champsim::address victim_addr, access_type type, uint8_t hit)
   {
     const auto full_addr = _full_addr.to<uint64_t>();
     const auto pc = ip.to<uint64_t>();
