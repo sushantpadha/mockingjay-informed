@@ -2,15 +2,30 @@
 SPEC17/605.mcf_s-1554B	irregular; MJ, CH; SPPAM big gain	https://traces.rbera.com/dpc4/SPEC17/605.mcf_s-1554B.champsimtrace.xz
 SPEC17/620.omnetpp_s-874B	irregular; MJ, CH	https://traces.rbera.com/dpc4/SPEC17/620.omnetpp_s-874B.champsimtrace.xz
 SPEC17/623.xalancbmk_s-165B	irregular; CH; SPPAM big gain	https://traces.rbera.com/dpc4/SPEC17/623.xalancbmk_s-165B.champsimtrace.xz
-SPEC17/602.gcc_s-734B	mixed; CH; SPPAM big gain	https://traces.rbera.com/dpc4/SPEC17/602.gcc_s-734B.champsimtrace.xz
-SPEC17/619.lbm_s-2676B	streaming; MJ, CH	https://traces.rbera.com/dpc4/SPEC17/619.lbm_s-2676B.champsimtrace.xz
-SPEC17/649.fotonik3d_s-1176B	streaming; MJ, CH	https://traces.rbera.com/dpc4/SPEC17/649.fotonik3d_s-1176B.champsimtrace.xz
+
 Graph/GAP/cc-5	graph; MJ, CH; SPPAM big gain	https://traces.rbera.com/dpc4/Graph/GAP/cc-5.trace.gz
 Graph/GAP/sssp-3	graph; MJ, CH; SPPAM big gain	https://traces.rbera.com/dpc4/Graph/GAP/sssp-3.trace.gz
 Graph/GAP/bc-0	graph; MJ; SPPAM big gain	https://traces.rbera.com/dpc4/Graph/GAP/bc-0.trace.gz
+
+SPEC17/602.gcc_s-734B	mixed; CH; SPPAM big gain	https://traces.rbera.com/dpc4/SPEC17/602.gcc_s-734B.champsimtrace.xz
+
+SPEC17/619.lbm_s-2676B	streaming; MJ, CH	https://traces.rbera.com/dpc4/SPEC17/619.lbm_s-2676B.champsimtrace.xz
+SPEC17/649.fotonik3d_s-1176B	streaming; MJ, CH	https://traces.rbera.com/dpc4/SPEC17/649.fotonik3d_s-1176B.champsimtrace.xz
+
 ai-ml/llama2.c-llama2_7b.1	AI, weight streaming	https://traces.rbera.com/dpc4/ai-ml/llama2.c-llama2_7b.1.champsimtrace.gz
 
 # MJ=mockingjay
 # CH=CHROME
 # goal is to have a good mix of irregular, graph and streaming workloads
 # links at: https://traces.rbera.com/
+
+- mcf_s gives low IPC (lru_base ~0.5); base prefetchers hurt it a lot
+  - mj_base give massive 80% speedup!
+- xalancbmk_s sees little DRAM traffic (0.86 TPKI) so LLC changes are small; high IPC ~2
+
+- bc / cc / sssp give low IPC ~ 0.1/0.5/0.6 and TPKIs of 150/114/110
+  - high gain on mj (50%/30%/30%)
+
+- lbm sees high DRAM traffic (45 TPKI) but streaming so LLC changes didn't help much; IPC ~1
+  - small gain on mj
+- fotonik3d_s is similar to lbm but lesser DRAM traffic (15 TPKI) so IPC ~2.6
