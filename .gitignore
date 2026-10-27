@@ -37,4 +37,12 @@ _papers/
 results/
 scripts/
 .serena/
+
+my_notes/**
+!my_notes/**/*.md
+!my_notes/**/*.pdf
+!my_notes/**/*.png
+!my_notes/**/*.csv
+!my_notes/**/
+
 # data/ will be the tracked version
