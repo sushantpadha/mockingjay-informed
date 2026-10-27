@@ -138,6 +138,16 @@ public:
     return hit->data;
   }
 
+  // add2 lookup that leaves LRU state untouched (for logging)
+  std::optional<value_type> peek(const value_type& elem)
+  {
+    auto [set_begin, set_end] = get_set_span(elem);
+    auto hit = std::find_if(set_begin, set_end, match_func(elem));
+    if (hit == set_end)
+      return std::nullopt;
+    return hit->data;
+  }
+
   void fill(const value_type& elem)
   {
     auto tag = tag_projection(elem);
