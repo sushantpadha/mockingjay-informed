@@ -1,10 +1,20 @@
 #include "sppam.h"
-#include "../no_plus_minus/no_plus_minus.h" // !bingo_plus feedback flags (was ../bingo_plus/bingo_plus.h)
-#include "../berti_plus_minus/stream_metadata.h" // !berti stream metadata layout (was ../berti_plus/berti_plus_parameters.h)
+
+// #define SPPAM_USE_PLUS
+// when defined use:  berti_plus (L1D) + bingo_plus (LLC), the submission's originals
+// else use my +- versions
+#ifdef SPPAM_USE_PLUS
+#include "../bingo_plus/bingo_plus.h" // bingo_plus feedback flags
+#include "../berti_plus/berti_plus_parameters.h" // berti stream metadata layout
+#else
+#include "../no_plus_minus/no_plus_minus.h" // bingo_plus feedback flags
+#include "../berti_plus_minus/stream_metadata.h" // berti stream metadata layout
+#endif
 
 #include <algorithm>
 
 #include "cache.h"
+#include "pf_snap.h"
 
 
 template <typename T>
@@ -298,6 +308,15 @@ uint32_t sppam::prefetcher_cache_operate(champsim::address addr, champsim::addre
   //if((type != access_type::LOAD) && engine.DEMAND_ONLY)
   //  return metadata_in;
 
+  // ! add5 region state seen by this miss, before any update below
+  if(!cache_hit && pf_snap::on() && !intern_->warmup) {
+    const auto blk = champsim::block_number{addr}.to<uint64_t>();
+    if(pf_snap::sampled(blk))
+      pf_snap::put(pf_snap::snap,
+        blk, pf_snap::cycle(intern_), engine.snap_region(addr), false);
+        // dont overwrite, keep first entry since this is a miss
+  }
+
   if(useful_prefetch) {
     engine.modify_pattern_usefulness(addr,true);
     engine.increase_usefulness_counter();
@@ -487,6 +506,50 @@ void sppam::Sppam_Module::scrape_region(champsim::address addr) {
   }
 }
 
+// add5 raw region entry for the LLC log:
+// tracked;access_map;prefetch_map;last_block;since_last_scrape;momentum;timer;has_prev;has_next
+// timer = cycles since SPPAM's idle-scrape timer was last reset (creation/scrape/prefetch eviction) NOT since last access
+std::string sppam::Sppam_Module::snap_region(champsim::address addr) {
+  auto region = regions.peek(region_type{page{addr},0});
+  if(!region.has_value())
+    return "0";
+  auto hex = [](const std::vector<bool>& map) {
+    uint64_t bits = 0;
+    for(std::size_t b = 0; b < map.size() && b < 64; b++)
+      bits |= uint64_t{map[b]} << b; // 64 blocks per region (SPPAM_PAGE_BITS = 12)
+    return fmt::format("{:016x}", bits);
+  };
+  return fmt::format("1;{};{};{};{};{};{};{:d};{:d}",
+    hex(region->access_map), hex(region->prefetch_map), region->last_block,
+    region->since_last_scrape, region->momentum,
+    pf_snap::cycle(intern_) - region->last_access_time,
+    region->prev_vpn != page{}, region->next_vpn != page{});
+}
+
+// add5 issue-time values for the LLC log
+// dir;trigger;predicted;conf;lookaheads;curr_useful;pattern_useful;fill;scan;default
+// order < 0 means no pattern table lookup (plain AMPM); conf/pattern_useful are -1 when there is no table entry
+void sppam::Sppam_Module::snap_issue(champsim::address pf_addr, const char* dir, uint64_t trig, uint64_t pred, int order, bool negative,
+                                     int lookaheads, int curr_useful, bool l2, int scan, bool dflt) {
+  const auto blk = champsim::block_number{pf_addr}.to<uint64_t>();
+  if(!pf_snap::sampled(blk))
+    return;
+  long conf = -1, pattern_useful = -1;
+  if(order >= 0) {
+    auto& tables = (negative && SEPARATE_NEGATIVE_TABLES) ? negative_pattern_tables : pattern_tables;
+    auto entry = tables.at(order).peek(pattern_type{trig & ((1 << (PATTERN_SIZE >> order)) - 1)}); // same key as get_prefetch_pattern
+    if(entry.has_value()) {
+      if(!(dflt && lookaheads == 0)) // ! fix4 the first default prediction is not from the table
+        conf = static_cast<long>(entry->prediction_table.peek_conf(pred));
+      pattern_useful = entry->usefulness;
+    }
+  }
+  pf_snap::put(pf_snap::issue, blk, pf_snap::cycle(intern_),
+    fmt::format("{};{:06b};{:06b};{};{};{};{};{};{};{:d}",
+                dir, trig, pred, conf, lookaheads, curr_useful, pattern_useful, l2 ? "L2" : "LLC", scan, dflt),
+    true); // keep latest
+}
+
 int sppam::Sppam_Module::get_momentum(champsim::address addr) {
   auto [pn, page_offset] = page_and_offset(addr);
   auto region = regions.check_hit(region_type{pn,intern_->current_cycle()});
@@ -547,11 +610,13 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
           for(int i = PATTERN_SIZE; i >= int(MIN_PATTERN_SIZE); i/=2) {
             //get patterns
             auto [pos_prefetch_pattern, pos_valid] = get_prefetch_pattern(pos_access_pattern, order, false);
+            bool pos_default = false; // ! add5 track whether chain started from the default prediction
             if(pos_prefetch_pattern == 0 && !pos_valid) {
                 if(USE_DEFAULT_PREDICTION && ((i>>1) < MIN_PATTERN_SIZE)) {
                   if((pos_access_pattern & DEFAULT_PATTERN) == DEFAULT_PATTERN) {
                     pos_prefetch_pattern = DEFAULT_PREDICTION;
                     pos_access_pattern = DEFAULT_PATTERN;
+                    pos_default = true; // ! add5
                     pos_valid = true;
                   }
                 }
@@ -621,6 +686,13 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
                     if(!check_pagemap(champsim::address{pos_step_addr},true)) {
                       if((pf_issued < free_space) || ((DO_LLC_PREFETCH && !check_llc_pagemap(pos_step_addr)) || !USE_LLC_MAP)) { //filter LLC prefetches
                         if(bool prefetch_success = intern_->prefetch_line(pos_step_addr, pf_issued < free_space, metadata_in, ip); prefetch_success) {
+                          // ! snap positive pf
+                          if(pf_snap::on() && !intern_->warmup)
+                            snap_issue(pos_step_addr, "pos",
+                              pos_access_pattern, pos_prefetch_pattern,
+                              order, false, lookaheads,
+                              current_usefulness, pf_issued < free_space, s, pos_default);
+
                           if((!in_warmup) && DO_DEBUG)
                           fmt::print("\t\t\tPrefetched: {} LLC: {}\n",pos_step_addr, pf_issued < free_space);
                           //fmt::print("AMPM Prefetched: {} Metadata: {}\n",pos_step_addr,metadata_in);
@@ -691,11 +763,13 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
           for(int i = PATTERN_SIZE; i >= int(MIN_PATTERN_SIZE); i/=2) {
             //grab patterns
             auto [neg_prefetch_pattern, neg_valid] = get_prefetch_pattern(neg_access_pattern, order, true);
+            bool neg_default = false; // ! add5 wehther chain started from the default prediction
             if(neg_prefetch_pattern == 0 && !neg_valid) {
                 if(USE_DEFAULT_PREDICTION && ((i>>1) < MIN_PATTERN_SIZE)) {
                   if((neg_access_pattern & DEFAULT_PATTERN) == DEFAULT_PATTERN) {
                     neg_prefetch_pattern = DEFAULT_PREDICTION;
                     neg_access_pattern = DEFAULT_PATTERN;
+                    neg_default = true; // ! add5
                     neg_valid = true;
                   }
                 }
@@ -756,6 +830,12 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
                     if(!check_pagemap(champsim::address{neg_step_addr},true)) {
                       if((pf_issued < free_space) || ((DO_LLC_PREFETCH && !check_llc_pagemap(neg_step_addr)) || !USE_LLC_MAP)) {
                         if(bool prefetch_success = intern_->prefetch_line(neg_step_addr, pf_issued < free_space, metadata_in, ip); prefetch_success) {
+                          // ! snap neg pf
+                          if(pf_snap::on() && !intern_->warmup) // add5
+                            snap_issue(neg_step_addr, "neg",
+                              neg_access_pattern, neg_prefetch_pattern, order,
+                              true, lookaheads, current_usefulness, pf_issued < free_space, s, neg_default);
+                          
                           //fmt::print("AMPM Prefetched: {} Metadata: {}\n",neg_step_addr,metadata_in);
                           if(pf_issued < free_space)
                             add_to_pagemap(neg_step_addr,true,ip,neg_prefetch_pattern,page{},false,get_sample_type(set));
@@ -818,7 +898,12 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
         // found something that we should prefetch
         if (block_addr != champsim::block_number{pos_step_addr}) {
           champsim::address pf_addr{pos_step_addr};
-          if (bool prefetch_success = intern_->prefetch_line(pf_addr, intern_->get_mshr_occupancy_ratio() < 0.5, metadata_in, ip); prefetch_success) {
+          const bool fill_l2 = intern_->get_mshr_occupancy_ratio() < 0.5;
+          if (bool prefetch_success = intern_->prefetch_line(pf_addr, fill_l2, metadata_in, ip); prefetch_success) {
+            // ! snap issue for AMPM
+            if (pf_snap::on() && !intern_->warmup) // add5 plain AMPM scan, no pattern table
+              snap_issue(pf_addr, "ampm", 0, 0, -1, false, 0, -1, fill_l2, i, false);
+            
             //fmt::print("AMPM Prefetched: {} Metadata: {}\n",pf_addr,metadata_in);
             add_to_pagemap(champsim::address{pos_step_addr},true,ip,0,page{},false,get_sample_type(set));
             prefetches_issued++;

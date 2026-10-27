@@ -351,6 +351,10 @@ class sppam : public champsim::modules::prefetcher
 
       void print_patterns();
 
+      // add5 LLC log snapshots
+      std::string snap_region(champsim::address addr);
+      void snap_issue(champsim::address pf_addr, const char* dir, uint64_t trig, uint64_t pred, int order, bool negative, int lookaheads, int cur_use, bool l2, int scan, bool dflt);
+
       template <typename T>
       static auto page_and_offset(T addr) -> std::pair<page, block_in_page>;
       void do_prefetch(champsim::address addr, champsim::address ip, uint8_t cache_hit, bool useful_prefetch, access_type type, uint32_t metadata_in);

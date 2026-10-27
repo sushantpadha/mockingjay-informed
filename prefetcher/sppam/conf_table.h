@@ -159,6 +159,14 @@ public:
     }
   }
 
+  // add3 confidence of elem, 0 if absent; changes nothing (for logging)
+  uint64_t peek_conf(const value_type& elem)
+  {
+    auto [set_begin, set_end] = get_set_span(elem);
+    auto hit = std::find_if(set_begin, set_end, match_func(elem));
+    return hit == set_end ? 0 : hit->conf;
+  }
+
   std::optional<value_type> get_highest_conf(const value_type& elem, uint64_t min_conf = 0)
   {
     access_count++;

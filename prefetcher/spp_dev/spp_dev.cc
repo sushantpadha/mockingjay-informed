@@ -2,6 +2,9 @@
 
 #include <cassert>
 #include <iostream>
+#include <fmt/core.h>
+
+#include "pf_snap.h" // add6
 
 void spp_dev::prefetcher_initialize()
 {
@@ -51,6 +54,50 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
     std::cout << " page: " << page << std::endl;
   }
 
+  // ! add6 snap page state before any update below
+  // tracked;last_offset;sig;delta;c_delta;c_sig;filter_valid;filter_useful
+  const bool snap_on = pf_snap::on() && !intern_->warmup;
+  bool st_hit = false;
+  if (snap_on) {
+    auto st_set = get_hash(page.to<uint64_t>()) % ST_SET;
+    SIGNATURE_TABLE::tag_type partial_page{addr};
+    uint32_t st_way = 0;
+    while (st_way < ST_WAY && !(ST.valid[st_set][st_way] && ST.tag[st_set][st_way] == partial_page))
+      st_way++;
+    st_hit = (st_way < ST_WAY); // also used for from_ghr below
+
+    const auto blk = champsim::block_number{addr}.to<uint64_t>();
+    if (!cache_hit && pf_snap::sampled(blk)) {
+      long last_off = -1;
+      uint32_t sig = 0, c_delta = 0, c_sig = 0;
+      typename offset_type::difference_type d = 0;
+      if (st_hit) {
+        last_off = ST.last_offset[st_set][st_way].to<long>();
+        sig = ST.sig[st_set][st_way];
+        d = champsim::offset(ST.last_offset[st_set][st_way], offset_type{addr});
+        // if valid sig then get c_sig, c_delta 
+        if (sig != 0) {
+          auto pt_set = get_hash(sig) % PT_SET;
+          c_sig = PT.c_sig[pt_set];
+          for (uint32_t w = 0; w < PT_WAY && d != 0; w++) // empty ways hold delta 0
+            if (PT.delta[pt_set][w] == d)
+              c_delta = PT.c_delta[pt_set][w];
+        }
+      }
+      auto hash = get_hash(blk);
+      auto q = (hash >> REMAINDER_BIT) & ((1 << QUOTIENT_BIT) - 1);
+      bool tag_match = (FILTER.remainder_tag[q] == hash % (1 << REMAINDER_BIT));
+      pf_snap::put(pf_snap::snap, blk, pf_snap::cycle(intern_),
+        fmt::format("{:d};{};{:x};{};{};{};{:d};{:d}",
+        st_hit, last_off, sig, d, c_delta, c_sig,
+        tag_match && FILTER.valid[q], tag_match && FILTER.useful[q]),
+        false); // keep first
+    }
+  }
+
+  // ! add6 is chain started from the GHR
+  const bool from_ghr = GHR_ON && snap_on && !st_hit && GHR.check_entry(offset_type{addr}) < MAX_GHR_ENTRY;
+
   // Stage 1: Read and update a sig stored in ST
   // last_sig and delta are used to update (sig, delta) correlation in PT
   // curr_sig is used to read prefetch candidates in PT
@@ -70,6 +117,7 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
 
   do {
     uint32_t lookahead_way = PT_WAY;
+    const uint32_t pf_depth = depth; // ! lookahead depth
     PT.read_pattern(curr_sig, delta_q, confidence_q, lookahead_way, lookahead_conf, pf_q_tail, depth);
 
     do_lookahead = 0;
@@ -79,7 +127,25 @@ uint32_t spp_dev::prefetcher_cache_operate(champsim::address addr, champsim::add
 
         if (champsim::page_number{pf_addr} == page) { // Prefetch request is in the same physical page
           if (FILTER.check(pf_addr, ((confidence_q[i] >= FILL_THRESHOLD) ? spp_dev::SPP_L2C_PREFETCH : spp_dev::SPP_LLC_PREFETCH))) {
-            prefetch_line(pf_addr, (confidence_q[i] >= FILL_THRESHOLD), 0, ip); // Use addr (not base_addr) to obey the same physical page boundary
+            const bool issued = prefetch_line(pf_addr, (confidence_q[i] >= FILL_THRESHOLD), 0, ip); // Use addr (not base_addr) to obey the same physical page boundary
+
+            // add6 issue-time values: Pd;depth;delta;sig;c_delta;c_sig;fill;from_ghr
+            if (issued && snap_on) {
+              const auto pf_blk = champsim::block_number{pf_addr}.to<uint64_t>();
+              if (pf_snap::sampled(pf_blk)) {
+                auto pt_set = get_hash(curr_sig) % PT_SET;
+                uint32_t c_delta = 0;
+                for (uint32_t w = 0; w < PT_WAY; w++)
+                  if (PT.delta[pt_set][w] == delta_q[i])
+                    c_delta = PT.c_delta[pt_set][w];
+                    
+                pf_snap::put(pf_snap::issue, pf_blk, pf_snap::cycle(intern_),
+                  fmt::format("{};{};{};{:x};{};{};{};{:d}",
+                    confidence_q[i], pf_depth, delta_q[i], curr_sig, c_delta,
+                    PT.c_sig[pt_set], confidence_q[i] >= FILL_THRESHOLD ? "L2" : "LLC", from_ghr),
+                    true); // keep latest
+              }
+            }
 
             if (confidence_q[i] >= FILL_THRESHOLD) {
               GHR.pf_issued++;
