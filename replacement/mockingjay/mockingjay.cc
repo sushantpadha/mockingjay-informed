@@ -82,7 +82,7 @@ mockingjay::mockingjay(CACHE* cache) : replacement(cache),
   }
 }
 
-// called on every cache hit and cache fill
+// called on every cache tag lookup
 // old: uint32_t cpu, uint64_t instr_id, uint32_t set, const BLOCK* current_set
 //      uint64_t pc, uint64_t full_addr, uint32_t type
 // new: uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip
@@ -91,6 +91,7 @@ mockingjay::mockingjay(CACHE* cache) : replacement(cache),
 // ChampSim calls this on every lookup, hits and misses (because replacement_cache_fill exists)
 void mockingjay::update_replacement_state(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip, champsim::address victim_addr, access_type type, uint8_t hit)
 {
+  // TODO POLICY : can I avoid filling MSHR/RQ for obviously bypassed fills?
   if (hit)
     on_hit_or_fill(triggering_cpu, set, way, full_addr, ip, victim_addr, type, 1);
   log_row('A', triggering_cpu, set, way, full_addr, ip, victim_addr, type, hit); // add4
@@ -117,6 +118,7 @@ void mockingjay::log_row(char kind, uint32_t cpu, long set, long way, champsim::
   const auto pc = ip.to<uint64_t>();
 
   const uint64_t t = a ? ++log_t[set] : log_t[set];
+  // hit: way, miss: "", fill: way, bypassedfill: -1
   std::string way_s = a ? (hit ? std::to_string(way) : "") : std::to_string(in_set ? way : -1);
   std::string victim_s = (!a && in_set && victim_addr != champsim::address{}) ? fmt::format("{:x}", champsim::block_number{victim_addr}.to<uint64_t>()) : "";
 
@@ -196,7 +198,11 @@ void mockingjay::on_hit_or_fill(uint32_t triggering_cpu, long set, long way, cha
             int init = rdp[last_signature];
             rdp[last_signature] = temporal_difference(init, sample);
           } else {
-            rdp[last_signature] = std::clamp(sample, 0, INF_RD); //sample;
+#ifdef CHANGE_MJ_01
+            rdp[last_signature] = std::clamp(sample, 0, INF_RD);
+#else
+            rdp[last_signature] = sample;
+#endif
           }
 
           // invalidate sc

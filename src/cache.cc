@@ -33,6 +33,12 @@
 #include "util/bits.h"
 #include "util/span.h"
 
+// ! fix1 PF_IP_ZERO=1 (environment) sends ip 0 with every prefetch; default is to pass the ip from arguments
+static const bool pf_ip_zero = [] {
+  const char* env = std::getenv("PF_IP_ZERO");
+  return env != nullptr && *env != '0';
+}();
+
 CACHE::CACHE(CACHE&& other)
     : operable(other),
 
@@ -593,12 +599,6 @@ bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint3
 {
   return prefetch_line(pf_addr, fill_this_level, prefetch_metadata, champsim::address{});
 }
-
-// ! fix1 PF_IP_ZERO=1 (environment) sends ip 0 with every prefetch, like ChampSim before this change; for A/B runs
-static const bool pf_ip_zero = [] {
-  const char* env = std::getenv("PF_IP_ZERO");
-  return env != nullptr && *env != '0';
-}();
 
 bool CACHE::prefetch_line(champsim::address pf_addr, bool fill_this_level, uint32_t prefetch_metadata, champsim::address ip)
 {

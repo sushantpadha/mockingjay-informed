@@ -275,8 +275,13 @@ void sppam::Sppam_Module::remove_from_llc_pagemap(champsim::address addr) {
 
 std::pair<sppam::Sppam_Module::page,bool> sppam::Sppam_Module::get_prev_page(uint32_t stream_id, page current_vpn) {
   //check cpt table
+#ifdef CHANGE_SPPAM_01
   // ! fix1 stream_id and direction bit seperately
   const auto _stream_id = stream_id & BERTI_STREAM_ID_MASK;
+#else
+  stream_id = stream_id & BERTI_STREAM_ID_MASK;
+  const auto _stream_id = stream_id;
+#endif
   if(_stream_id == 0)
     return {page{},true};
 
@@ -441,8 +446,12 @@ void sppam::Sppam_Module::scrape_region(champsim::address addr) {
         //if(region->access_map.at(i) == false)
         //  continue;
         access_pattern = 0;
+#ifdef CHANGE_SPPAM_01
         // ! fix2 j loops over shadow_access_map
         for(std::size_t j = i; j < i + PATTERN_SIZE*2 && j < shadow_access_map.size(); j++) {
+#else
+        for(std::size_t j = i; j < i + PATTERN_SIZE*2 && j < region->access_map.size(); j++) {
+#endif
           access_pattern = (access_pattern << 1) | (uint64_t(shadow_access_map.at(j)));
         }
         //grab each power of two pattern as well
@@ -469,8 +478,12 @@ void sppam::Sppam_Module::scrape_region(champsim::address addr) {
         //if(region->access_map.at(i) == false)
         //  continue;
         access_pattern = 0;
+#ifdef CHANGE_SPPAM_01
         // ! fix 3
         for(int64_t j = i; j > i - int64_t(PATTERN_SIZE*2) && j >= 0; j--) {
+#else
+        for(int64_t j = i; j > i - int64_t(PATTERN_SIZE*2) && j >= (PATTERN_SIZE*2 - 1); j--) {
+#endif
           access_pattern = (access_pattern << 1) | (uint64_t(shadow_access_map.at(j)));
         }
         //grab each power of two pattern as well
@@ -754,9 +767,12 @@ void sppam::Sppam_Module::do_prefetch(champsim::address addr, champsim::address 
         }
         
         //if momentum is negative
+#ifdef CHANGE_SPPAM_01
         // ! fix4 correct formula
-        // current_usefulness = global_usefulness_index / 16.0;
         current_usefulness = use_pattern_confidence() ? 15 : global_usefulness_index;
+#else
+        current_usefulness = global_usefulness_index / 16.0;
+#endif
         if(DO_NEGATIVE && (momentum < BACKWARD_MOMENTUM_MIN)) {
           order = 0;
           //for all pattern sizes

@@ -58,7 +58,11 @@ class sppam : public champsim::modules::prefetcher
       static constexpr uint64_t SCRAPE_MIN_COUNT = 2;
       static constexpr uint64_t SCRAPE_ACCESS_COUNT = 14;
 
-      static constexpr bool DO_NEGATIVE = true; //originally ran with this disabled, could be issue, unsure
+#ifdef CHANGE_SPPAM_01
+      static constexpr bool DO_NEGATIVE = true;
+#else
+      static constexpr bool DO_NEGATIVE = false; //originally ran with this disabled, could be issue, unsure
+#endif
       static constexpr bool SEPARATE_NEGATIVE_TABLES = true;
 
 
