@@ -49,7 +49,7 @@ struct mockingjay : public champsim::modules::replacement {
 
   mockingjay(CACHE* cache);
 
-  // void initialize_replacement()
+  void initialize_replacement();
   long find_victim(uint32_t, uint64_t, long, const champsim::cache_block*, champsim::address,
                    champsim::address, access_type);
   void update_replacement_state(uint32_t, long, long, champsim::address, champsim::address, champsim::address,
@@ -60,13 +60,7 @@ struct mockingjay : public champsim::modules::replacement {
                       access_type, uint8_t);
 
   // use this function to print out your own stats at the end of simulation
-  void replacement_final_stats() { if (log) fflush(log); }
-
-  // LLC access log for sampled sets (MJ_LOG=<csv>)
-  FILE* log = nullptr;
-  vector<uint64_t> log_t; // per-set access index (does not wrap around like MJ's timer)
-  void log_row(char kind, uint32_t cpu, long set, long way, champsim::address full_addr, champsim::address ip, champsim::address victim_addr,
-               access_type type, uint8_t hit);
+  void replacement_final_stats() {}
 
   // --- helpers ---
   // lower 6 == upper 6

@@ -71,14 +71,21 @@ mockingjay::mockingjay(CACHE* cache) : replacement(cache),
       }
     }
   }
-  
-  // open log path+ heaer
+}
+
+// install callback here (! crashes if put in ctor)
+// LLC log columns mj_sig,mj_rdp,mj_etr
+void mockingjay::initialize_replacement()
+{
   if (pf_snap::on()) {
-    log = fopen(pf_snap::path, "w");
-    if (!log)
-      throw std::runtime_error{std::string{"cannot open MJ_LOG file "} + pf_snap::path};
-    log_t.assign(NUM_SET, 0);
-    fmt::print(log, "kind,cycle,t,set,way,line_addr,type,hit,pc,victim_addr,mj_sig,mj_rdp,mj_etr_assigned,pf_snap,pf_issue_snap\n");
+    pf_snap::repl_cols = [this](uint32_t cpu, long set, long way, uint64_t pc, access_type type, bool hit) -> std::string {
+      if (type == access_type::WRITE) // meaningless for writebacks
+        return ",,";
+      const auto sig = get_pc_signature(pc, hit, type == access_type::PREFETCH, cpu);
+      auto it = rdp.find(sig); // ! find, not []
+      const std::string etr_s = (way >= 0 && way < NUM_WAY) ? std::to_string(etr[set][way]) : "";
+      return fmt::format("{},{},{}", sig, it == rdp.end() ? -1 : it->second, etr_s);
+    };
   }
 }
 
@@ -94,50 +101,12 @@ void mockingjay::update_replacement_state(uint32_t triggering_cpu, long set, lon
   // TODO POLICY : can I avoid filling MSHR/RQ for obviously bypassed fills?
   if (hit)
     on_hit_or_fill(triggering_cpu, set, way, full_addr, ip, victim_addr, type, 1);
-  log_row('A', triggering_cpu, set, way, full_addr, ip, victim_addr, type, hit); // add4
 }
 
 // ! this is needed to track fills
 void mockingjay::replacement_cache_fill(uint32_t triggering_cpu, long set, long way, champsim::address full_addr, champsim::address ip, champsim::address victim_addr, access_type type)
 {
   on_hit_or_fill(triggering_cpu, set, way, full_addr, ip, victim_addr, type, 0);
-  log_row('F', triggering_cpu, set, way, full_addr, ip, victim_addr, type, 0); // add4
-}
-
-// add4 one a row per LLC lookup (A) or fill (F)
-void mockingjay::log_row(char kind, uint32_t cpu, long set, long way, champsim::address full_addr, champsim::address ip, champsim::address victim_addr,
-                         access_type type, uint8_t hit)
-{
-  if (!pf_snap::on() || intern_->warmup || !is_sampled_set(set))
-    return;
-  const bool a = (kind == 'A');
-  const bool wb = (type == access_type::WRITE);
-  const bool pf = (type == access_type::PREFETCH);
-  const bool in_set = (way < NUM_WAY); // false on an A miss or a bypassed fill
-  const auto line = champsim::block_number{full_addr}.to<uint64_t>();
-  const auto pc = ip.to<uint64_t>();
-
-  const uint64_t t = a ? ++log_t[set] : log_t[set];
-  // hit: way, miss: "", fill: way, bypassedfill: -1
-  std::string way_s = a ? (hit ? std::to_string(way) : "") : std::to_string(in_set ? way : -1);
-  std::string victim_s = (!a && in_set && victim_addr != champsim::address{}) ? fmt::format("{:x}", champsim::block_number{victim_addr}.to<uint64_t>()) : "";
-
-  std::string sig_s, rdp_s, etr_s; // meaningless for writebacks, left blank
-  if (!wb) {
-    const auto sig = get_pc_signature(pc, hit, pf, cpu);
-    auto it = rdp.find(sig); // ! find, not []
-    sig_s = std::to_string(sig);
-    rdp_s = std::to_string(it == rdp.end() ? -1 : it->second);
-    if (in_set)
-      etr_s = std::to_string(etr[set][way]);
-  }
-
-  const uint64_t now = pf_snap::cycle(intern_);
-  std::string snap_s = (a && !wb) ? pf_snap::pop(pf_snap::snap, line, now) : "";
-  std::string issue_s = (a && pf) ? pf_snap::pop(pf_snap::issue, line, now) : "";
-
-  fmt::print(log, "{},{},{},{},{},{:x},{},{},{:x},{},{},{},{},{},{}\n", kind, now, t, set, way_s, line, "LRPWT"[std::min(static_cast<unsigned>(type), 4u)],
-             a ? std::to_string(hit) : "", pc, victim_s, sig_s, rdp_s, etr_s, snap_s, issue_s);
 }
 
 void mockingjay::on_hit_or_fill(uint32_t triggering_cpu, long set, long way, champsim::address _full_addr, champsim::address ip, champsim::address victim_addr, access_type type, uint8_t hit)

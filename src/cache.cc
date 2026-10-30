@@ -28,6 +28,7 @@
 #include "champsim.h"
 #include "chrono.h"
 #include "deadlock.h"
+#include "pf_snap.h"
 #include "instruction.h"
 #include "util/algorithm.h"
 #include "util/bits.h"
@@ -251,6 +252,12 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
   impl_replacement_cache_fill(fill_mshr.cpu, get_set_index(fill_mshr.address), way_idx, module_address(fill_mshr), fill_mshr.ip, evicting_address,
                               fill_mshr.type);
 
+  // do LLC log: F fill or B bypass
+  // ! after the replacement fill (updated state)
+  pf_snap::row(this, way != set_end ? 'F' : 'B', fill_mshr.cpu, get_set_index(fill_mshr.address), way != set_end ? way_idx : -1,
+               champsim::block_number{module_address(fill_mshr)}.to<uint64_t>(), fill_mshr.type, fill_mshr.ip.to<uint64_t>(),
+               evicting_address != champsim::address{} ? champsim::block_number{evicting_address}.to<uint64_t>() : 0, false);
+
   if (way != set_end) {
     *way = fill_block(fill_mshr, metadata_thru);
   }
@@ -296,6 +303,11 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
 
   if (hit) {
     sim_stats.hits.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
+
+    // LLC log: H hit
+    // ! after the replacement update (updated state)
+    pf_snap::row(this, 'H', handle_pkt.cpu, get_set_index(handle_pkt.address), way_idx, champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(),
+                 handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, false);
 
     response_type response{handle_pkt.address, handle_pkt.v_address, way->data, metadata_thru, handle_pkt.instr_depend_on_me};
     for (auto* ret : handle_pkt.to_return) {
@@ -357,6 +369,9 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
   auto mshr_entry = std::find_if(std::begin(MSHR), std::end(MSHR), matches_address(handle_pkt.address));
   bool mshr_full = (MSHR.size() == MSHR_SIZE);
 
+  const bool merged = (mshr_entry != MSHR.end());
+  const bool merged_into_pf = merged && mshr_entry->type == access_type::PREFETCH; // read before the merge
+
   if (mshr_entry != MSHR.end()) // miss already inflight
   {
     if (mshr_entry->type == access_type::PREFETCH && handle_pkt.type != access_type::PREFETCH) {
@@ -390,6 +405,11 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
 
   sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
 
+  // LLC log: M new miss or G merge into an in-flight miss (flag = it was a prefetch)
+  // ! log here, so failed retries are not logged
+  pf_snap::row(this, merged ? 'G' : 'M', handle_pkt.cpu, get_set_index(handle_pkt.address), -1,
+               champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(), handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, merged_into_pf);
+
   return true;
 }
 
@@ -406,6 +426,10 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
   inflight_writes.push_back(to_allocate);
 
   sim_stats.misses.increment(std::pair{handle_pkt.type, handle_pkt.cpu});
+
+  // LLC log: M writeback miss (filled later via handle_fill)
+  pf_snap::row(this, 'M', handle_pkt.cpu, get_set_index(handle_pkt.address), -1, champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(),
+               handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, false);
 
   return true;
 }
