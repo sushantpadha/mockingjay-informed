@@ -36,7 +36,6 @@ _papers/
 .test/
 results/
 scripts/
-.serena/
 
 my_notes/**
 !my_notes/**/*.md

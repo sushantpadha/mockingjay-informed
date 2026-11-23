@@ -1,7 +1,6 @@
 #ifndef PF_SNAP_H
 #define PF_SNAP_H
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +19,7 @@ namespace pf_snap
 {
 inline const char* const path = std::getenv("MJ_LOG");
 inline bool on() { return path != nullptr; }
+inline const bool log_all = std::getenv("MJ_LOG_ALL") != nullptr; // log every LLC set, for exact checks against the stats
 
 using table = std::unordered_map<uint64_t, std::pair<uint64_t, std::string>>; // line -> (cycle written, fields)
 
@@ -28,7 +28,12 @@ inline table issue; // issue-time values of a prefetch (keep latest)
 
 inline constexpr uint64_t MAX_AGE = 10000; // cycles
 
-inline bool stale(uint64_t written, uint64_t now) { return now > written && now - written > MAX_AGE; }
+inline bool stale(uint64_t written, uint64_t now)
+{
+  if (now <= written)
+    return false;
+  return now - written > MAX_AGE;
+}
 
 template <typename C>
 uint64_t cycle(const C* c)
@@ -40,13 +45,19 @@ uint64_t cycle(const C* c)
 inline void put(table& t, uint64_t line, uint64_t now, std::string fields, bool overwrite)
 {
   if (t.size() > 65536) {
-    for (auto it = t.begin(); it != t.end();)
-      it = stale(it->second.first, now) ? t.erase(it) : std::next(it);
+    auto it = t.begin();
+    while (it != t.end()) {
+      if (stale(it->second.first, now))
+        it = t.erase(it);
+      else
+        ++it;
+    }
   }
+
   auto it = t.find(line);
   if (it != t.end() && !overwrite && !stale(it->second.first, now))
     return;
-  t[line] = {now, std::move(fields)};
+  t[line] = {now, fields};
 }
 
 // return entry if not stale; this assumes LLC and L2C clocks are aligned
@@ -55,19 +66,28 @@ inline std::string pop(table& t, uint64_t line, uint64_t now)
   auto it = t.find(line);
   if (it == t.end())
     return "none";
-  auto fields = std::move(it->second.second);
+
+  std::string fields = it->second.second;
   bool old = stale(it->second.first, now);
   t.erase(it);
-  return old ? "none" : fields;
+
+  if (old)
+    return "none";
+  return fields;
 }
 
 // same sampling as mockingjay::is_sampled_set, on a line address
 // ! hardcoded
 inline bool sampled(uint64_t blk)
 {
-  constexpr int LOG2_LLC_SET = 12, LOG2_SAMPLED_SETS = 6, mask_length = LOG2_LLC_SET - LOG2_SAMPLED_SETS;
-  
-  constexpr uint64_t mask = (1u << mask_length) - 1;
+  if (log_all)
+    return true;
+
+  const int LOG2_LLC_SET = 12;
+  const int LOG2_SAMPLED_SETS = 6;
+  const int mask_length = LOG2_LLC_SET - LOG2_SAMPLED_SETS;
+
+  const uint64_t mask = (1u << mask_length) - 1;
   const uint64_t set = blk & ((1u << LOG2_LLC_SET) - 1);
   return (set & mask) == ((set >> mask_length) & mask);
 }
@@ -79,6 +99,22 @@ inline std::function<std::string(uint32_t cpu, long set, long way, uint64_t pc, 
 inline FILE* log = nullptr;
 inline std::vector<uint64_t> log_t; // per-set access index (does not wrap around like MJ's timer)
 
+inline char type_letter(access_type type)
+{
+  switch (type) {
+  case access_type::LOAD:
+    return 'L';
+  case access_type::RFO:
+    return 'R';
+  case access_type::PREFETCH:
+    return 'P';
+  case access_type::WRITE:
+    return 'W';
+  default:
+    return 'T';
+  }
+}
+
 // kind: H hit, M miss (new MSHR), G merge into MSHR, F fill, B bypassed fill
 // way: -1 if none (M, G, B); victim: line address, 0 if none
 // flag: G = in-flight entry is a prefetch (late prefetch), else 0
@@ -87,21 +123,42 @@ void row(const C* c, char kind, uint32_t cpu, long set, long way, uint64_t line,
 {
   if (!on() || c->warmup || c->NAME != "LLC" || !sampled(line))
     return;
-  if (!log) {
+
+  if (log == nullptr) {
     log = std::fopen(path, "w");
-    if (!log)
+    if (log == nullptr)
       throw std::runtime_error{std::string{"cannot open MJ_LOG file "} + path};
     log_t.assign(c->NUM_SET, 0);
     fmt::print(log, "kind,cycle,t,set,way,line_addr,type,pc,victim_addr,flag,mj_sig,mj_rdp,mj_etr,pf_snap,pf_issue_snap\n");
   }
-  const bool access = (kind == 'H' || kind == 'M' || kind == 'G');
-  const uint64_t t = access ? ++log_t[set] : log_t[set];
-  const uint64_t now = cycle(c);
-  std::string snap_s = (access && type != access_type::WRITE) ? pop(snap, line, now) : "";
-  std::string issue_s = (access && type == access_type::PREFETCH) ? pop(issue, line, now) : "";
-  std::string repl_s = repl_cols ? repl_cols(cpu, set, way, pc, type, kind == 'H') : ",,";
-  fmt::print(log, "{},{},{},{},{},{:x},{},{:x},{},{:d},{},{},{}\n", kind, now, t, set, way < 0 ? "" : std::to_string(way), line,
-             "LRPWT"[std::min(static_cast<unsigned>(type), 4u)], pc, victim ? fmt::format("{:x}", victim) : "", flag, repl_s, snap_s, issue_s);
+
+  bool is_access = (kind == 'H' || kind == 'M' || kind == 'G');
+  if (is_access)
+    log_t[set]++;
+  uint64_t t = log_t[set];
+  uint64_t now = cycle(c);
+
+  std::string snap_s = "";
+  std::string issue_s = "";
+  if (is_access && type != access_type::WRITE)
+    snap_s = pop(snap, line, now);
+  if (is_access && type == access_type::PREFETCH)
+    issue_s = pop(issue, line, now);
+
+  std::string repl_s = ",,";
+  if (repl_cols)
+    repl_s = repl_cols(cpu, set, way, pc, type, kind == 'H');
+
+  std::string way_s = "";
+  if (way >= 0)
+    way_s = std::to_string(way);
+
+  std::string victim_s = "";
+  if (victim != 0)
+    victim_s = fmt::format("{:x}", victim);
+
+  fmt::print(log, "{},{},{},{},{},{:x},{},{:x},{},{:d},{},{},{}\n", kind, now, t, set, way_s, line, type_letter(type), pc, victim_s, flag, repl_s,
+             snap_s, issue_s);
 }
 
 } // namespace pf_snap
