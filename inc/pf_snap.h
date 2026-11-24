@@ -118,8 +118,10 @@ inline char type_letter(access_type type)
 // kind: H hit, M miss (new MSHR), G merge into MSHR, F fill, B bypassed fill
 // way: -1 if none (M, G, B); victim: line address, 0 if none
 // flag: G = in-flight entry is a prefetch (late prefetch), else 0
+// llc_only: 1 = LLC-only request, no upstream cache waits for the data
 template <typename C>
-void row(const C* c, char kind, uint32_t cpu, long set, long way, uint64_t line, access_type type, uint64_t pc, uint64_t victim, bool flag)
+void row(const C* c, char kind, uint32_t cpu, long set, long way, uint64_t line, access_type type, uint64_t pc, uint64_t victim, bool flag,
+         bool llc_only)
 {
   if (!on() || c->warmup || c->NAME != "LLC" || !sampled(line))
     return;
@@ -129,7 +131,7 @@ void row(const C* c, char kind, uint32_t cpu, long set, long way, uint64_t line,
     if (log == nullptr)
       throw std::runtime_error{std::string{"cannot open MJ_LOG file "} + path};
     log_t.assign(c->NUM_SET, 0);
-    fmt::print(log, "kind,cycle,t,set,way,line_addr,type,pc,victim_addr,flag,mj_sig,mj_rdp,mj_etr,pf_snap,pf_issue_snap\n");
+    fmt::print(log, "kind,cycle,t,set,way,line_addr,type,pc,victim_addr,flag,mj_sig,mj_rdp,mj_etr,pf_snap,pf_issue_snap,llconly\n");
   }
 
   bool is_access = (kind == 'H' || kind == 'M' || kind == 'G');
@@ -157,8 +159,8 @@ void row(const C* c, char kind, uint32_t cpu, long set, long way, uint64_t line,
   if (victim != 0)
     victim_s = fmt::format("{:x}", victim);
 
-  fmt::print(log, "{},{},{},{},{},{:x},{},{:x},{},{:d},{},{},{}\n", kind, now, t, set, way_s, line, type_letter(type), pc, victim_s, flag, repl_s,
-             snap_s, issue_s);
+  fmt::print(log, "{},{},{},{},{},{:x},{},{:x},{},{:d},{},{},{},{:d}\n", kind, now, t, set, way_s, line, type_letter(type), pc, victim_s, flag, repl_s,
+             snap_s, issue_s, llc_only);
 }
 
 } // namespace pf_snap

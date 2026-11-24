@@ -256,7 +256,8 @@ bool CACHE::handle_fill(const mshr_type& fill_mshr)
   // ! after the replacement fill (updated state)
   pf_snap::row(this, way != set_end ? 'F' : 'B', fill_mshr.cpu, get_set_index(fill_mshr.address), way != set_end ? way_idx : -1,
                champsim::block_number{module_address(fill_mshr)}.to<uint64_t>(), fill_mshr.type, fill_mshr.ip.to<uint64_t>(),
-               evicting_address != champsim::address{} ? champsim::block_number{evicting_address}.to<uint64_t>() : 0, false);
+               evicting_address != champsim::address{} ? champsim::block_number{evicting_address}.to<uint64_t>() : 0, false,
+               std::empty(fill_mshr.to_return));
 
   if (way != set_end) {
     *way = fill_block(fill_mshr, metadata_thru);
@@ -307,7 +308,7 @@ bool CACHE::try_hit(const tag_lookup_type& handle_pkt)
     // LLC log: H hit
     // ! after the replacement update (updated state)
     pf_snap::row(this, 'H', handle_pkt.cpu, get_set_index(handle_pkt.address), way_idx, champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(),
-                 handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, false);
+                 handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, false, std::empty(handle_pkt.to_return));
 
     response_type response{handle_pkt.address, handle_pkt.v_address, way->data, metadata_thru, handle_pkt.instr_depend_on_me};
     for (auto* ret : handle_pkt.to_return) {
@@ -408,7 +409,8 @@ bool CACHE::handle_miss(const tag_lookup_type& handle_pkt)
   // LLC log: M new miss or G merge into an in-flight miss (flag = it was a prefetch)
   // ! log here, so failed retries are not logged
   pf_snap::row(this, merged ? 'G' : 'M', handle_pkt.cpu, get_set_index(handle_pkt.address), -1,
-               champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(), handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, merged_into_pf);
+               champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(), handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, merged_into_pf,
+               std::empty(handle_pkt.to_return));
 
   return true;
 }
@@ -429,7 +431,7 @@ bool CACHE::handle_write(const tag_lookup_type& handle_pkt)
 
   // LLC log: M writeback miss (filled later via handle_fill)
   pf_snap::row(this, 'M', handle_pkt.cpu, get_set_index(handle_pkt.address), -1, champsim::block_number{module_address(handle_pkt)}.to<uint64_t>(),
-               handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, false);
+               handle_pkt.type, handle_pkt.ip.to<uint64_t>(), 0, false, std::empty(handle_pkt.to_return));
 
   return true;
 }
