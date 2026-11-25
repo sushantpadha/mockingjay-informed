@@ -27,22 +27,36 @@ Mockingjay reads these environment variables at startup. All are off by default,
 
 The cache sets `CACHE::llc_only` before each replacement call (`src/cache.cc`). It is true when no upper-level cache waits for the data. Mockingjay reads it through `intern_->llc_only`.
 
-## Logging and analysis
+## Logging and analysis code
 
-Setting `MJ_LOG=<file>` makes the LLC write one CSV row per lookup and fill on Mockingjay's 64 sampled sets. A row holds the PC, line, Mockingjay's signature and predictions, prefetcher snapshots and the LLC-only bit. `MJ_LOG_ALL=1` logs every set. `MJ_LOG_MODE=pfrd` writes only the reuse distance of each LLC prefetch fill, split by the LLC-only bit. The log code is in `inc/pf_snap.h`.
+Setting `MJ_LOG=<file>` makes the LLC write one CSV row per lookup and fill on Mockingjay's 64 sampled sets. A row holds the PC, line, Mockingjay's signature and predictions, prefetcher snapshots and the LLC-only bit. `MJ_LOG_ALL=1` logs every set. `MJ_LOG_MODE=pfrd` writes only the reuse distance of each LLC prefetch fill, split by the LLC-only bit. The logging code is in `inc/pf_snap.h`.
 
 The scripts in `scripts/` read these logs:
 
 - `optimum.py` replays the logged stream under MIN, Flex-MIN and Demand-MIN and labels each access keep or drop.
 - `headroom.py` splits Mockingjay's misses by cause and counts how many demand misses MIN, Flex-MIN and Demand-MIN would avoid.
 - `auc.py` scores a feature by the AUC gain over the PC signature for predicting Flex-MIN's keep label (trained on the first half of the log, tested on the second).
-- `features.py` runs that test for every SPP and SPPAM feature and plots the gains.
+- `features.py` runs that test for every SPP and SPPAM feature and plots the AUC gains.
 
-`llclogs/mj_spp/` and `llclogs/mj_sppam/` hold gzipped logs for the 10 traces at 50M + 200M. `llclogs/mj_sppam_short/` holds older 10M + 50M SPPAM logs for 4 traces, and `mj_spp_llconly/` holds 10M + 50M logs with the LLC-only bit in the signature.
+`llclogs/mj_spp/` and `llclogs/mj_sppam/` hold gzipped logs for the 10 traces at 50M + 200M.
 
-## Limits
+## Ideas omitted from the presentation
 
-All results are single-core on 10 traces. The offline analysis covers only the 64 sampled sets. The oracle policies assume prefetches are free and instant, so they ignore latency and DRAM bandwidth.
+### IPT vs IP0
+Original MJ assumes that prefetch requests pass along the triggering request's IP, but DPC4 Champsim sets IP=0 for that. I tried both to check how it impacts.
+
+In the original code, I saw a ~1% geomean speedup after adding triggering IP code, and in fact slowdown on SSSP. I suspect its because of large number of prefetches hashing to different signatures, because on a fresh signature line is entered with ETR=0 which can hurt performance on irregular workloads where we have lines with high ETR sitting in the set. I could not investigate further.
+
+I later tried it again (toggling triggering IP) with the llconly bit added. Now there was a clear speedup across all traces. This is quite interesting and adds some important information. In the KPC (ASPLOS 17), paper where they used a similar approach towards prefetcher-replacement itneraction, they chose to not use PC in the replacement policy. But here I saw a gain with it!
+
+### KPC analogy
+The KPC paper also uses an SPP-like prefetcher that uses signatures and lookaheads and tracks confidence. It inserts based on confidence and the replacement uses that confidence bit along with access (hit/eviction) to update a dynamic threshold for determining fill-level (in SPP its fixed to be 90%) back to the prefetcher. Basically their prefetcher (KPCP) matches SPP, their confidence bit matches my llconly bit and their fill-level threshold is fixed to be 90% here. Their replacement policy does not use PC( KIll the PC!) so the analogy breaks there.
+
+### Clean first eviction
+Tried to update eviction logic to evict a clean line with max ETR as opposed to dirty lines, to save DRAM bandwidth. Small improvement, did not have enough time to study it properly.
+
+## Limitations
+.
 
 ---
 

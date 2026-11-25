@@ -276,7 +276,7 @@ long mockingjay::find_victim(uint32_t triggering_cpu, uint64_t instr_id, long se
     }
   }
 
-  // MJ_CLEAN: same |ETR|, but a clean line goes first (a dirty victim costs a DRAM write)
+  // MJ_CLEAN: same |ETR|, but choose clean as victim
   if (mj_clean && current_set[victim_way].dirty) {
     for (int way = 0; way < NUM_WAY; way++) {
       if (abs(etr[set][way]) == max_etr && !current_set[way].dirty) {
