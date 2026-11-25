@@ -276,6 +276,16 @@ long mockingjay::find_victim(uint32_t triggering_cpu, uint64_t instr_id, long se
     }
   }
 
+  // MJ_CLEAN: same |ETR|, but a clean line goes first (a dirty victim costs a DRAM write)
+  if (mj_clean && current_set[victim_way].dirty) {
+    for (int way = 0; way < NUM_WAY; way++) {
+      if (abs(etr[set][way]) == max_etr && !current_set[way].dirty) {
+        victim_way = way;
+        break;
+      }
+    }
+  }
+
   uint64_t pc_signature = get_pc_signature(pc, false, type == access_type::PREFETCH, cpu);
   
   // bypass if incoming line is clean and has (rdp > max_rd || etr > max_etr)

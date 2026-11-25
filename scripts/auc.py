@@ -20,10 +20,15 @@ def auc(y, score):
     return (r[pos].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)
 
 
+MIN_CLASS = 500  # fewer positives or negatives than this in the test half: gain is n/a (NaN), too few to trust
+
+
 # train on first half, test on second half
 def gain(d, feature, y="keep"):
     half = len(d) // 2
     train, test = d.iloc[:half], d.iloc[half:]
+    if min(test[y].sum(), (test[y] == 0).sum()) < MIN_CLASS:
+        return float("nan"), float("nan")
     out = []
     for keys in (["mj_sig"], ["mj_sig", feature]):
         rate = train.groupby(keys)[y].mean().rename("score")

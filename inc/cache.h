@@ -166,6 +166,7 @@ public:
 
   uint32_t cpu = 0;
   std::string NAME;
+  bool llc_only = false; // ! set before each replacement call
   uint32_t NUM_SET, NUM_WAY, MSHR_SIZE;
   std::size_t PQ_SIZE;
   champsim::chrono::clock::duration HIT_LATENCY;

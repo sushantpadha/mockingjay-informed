@@ -21,6 +21,9 @@ inline const char* const path = std::getenv("MJ_LOG");
 inline bool on() { return path != nullptr; }
 inline const bool log_all = std::getenv("MJ_LOG_ALL") != nullptr; // log every LLC set, for exact checks against the stats
 
+// MJ_LOG_MODE: full (default) or pfrd (reuse distance of LLC prefetch fills, by llconly; writebacks left out)
+inline const std::string mode = std::getenv("MJ_LOG_MODE") != nullptr ? std::getenv("MJ_LOG_MODE") : "full";
+
 using table = std::unordered_map<uint64_t, std::pair<uint64_t, std::string>>; // line -> (cycle written, fields)
 
 inline table snap;  // state seen by an L2 miss (keep first)
@@ -99,6 +102,10 @@ inline std::function<std::string(uint32_t cpu, long set, long way, uint64_t pc, 
 inline FILE* log = nullptr;
 inline std::vector<uint64_t> log_t; // per-set access index (does not wrap around like MJ's timer)
 
+// pfrd state
+inline std::vector<uint64_t> llc_n(4096);                              // lookups per LLC set (! hardcoded 4096 sets, like sampled())
+inline std::unordered_map<uint64_t, std::pair<bool, uint64_t>> pf_fill; // line -> (llconly, llc_n at the fill)
+
 inline char type_letter(access_type type)
 {
   switch (type) {
@@ -112,6 +119,26 @@ inline char type_letter(access_type type)
     return 'W';
   default:
     return 'T';
+  }
+}
+
+// row of a pfrd log
+template <typename C>
+void pfrd_row(const C* c, char kind, long set, long way, uint64_t line, access_type type, bool llc_only)
+{
+  const bool lookup = (kind == 'H' || kind == 'M' || kind == 'G') && type != access_type::WRITE;
+  const std::string ids = fmt::format("{},{},{},{},{:x},{}", kind, cycle(c), set, way >= 0 ? std::to_string(way) : "", line, type_letter(type));
+
+  if (lookup) {
+    if (auto it = pf_fill.find(line); it != pf_fill.end()) {
+      fmt::print(log, "{},R,{:d},{}\n", ids, it->second.first, llc_n[set] - it->second.second + 1); // counts this lookup too
+      pf_fill.erase(it);
+    }
+    llc_n[set]++;
+  }
+  if ((kind == 'F' || kind == 'B') && type == access_type::PREFETCH) {
+    pf_fill[line] = {llc_only, llc_n[set]};
+    fmt::print(log, "{},F,{:d},\n", ids, llc_only);
   }
 }
 
@@ -131,7 +158,18 @@ void row(const C* c, char kind, uint32_t cpu, long set, long way, uint64_t line,
     if (log == nullptr)
       throw std::runtime_error{std::string{"cannot open MJ_LOG file "} + path};
     log_t.assign(c->NUM_SET, 0);
-    fmt::print(log, "kind,cycle,t,set,way,line_addr,type,pc,victim_addr,flag,mj_sig,mj_rdp,mj_etr,pf_snap,pf_issue_snap,llconly\n");
+    // pfrd: current LLC row (kind H/M/G/F/B, cycle, set, way, line, type L/R/P/W/T), then
+    //       event F = prefetch fill (rd empty) or R = next lookup of that line (rd = set lookups since the fill, incl. this one)
+    if (mode == "pfrd")
+      fmt::print(log, "kind,cycle,set,way,line_addr,type,event,llconly,rd\n");
+    // full: one row per LLC lookup and fill; t = per-set lookup index, mj_* = Mockingjay state, pf_* = prefetcher snapshots
+    else
+      fmt::print(log, "kind,cycle,t,set,way,line_addr,type,pc,victim_addr,flag,mj_sig,mj_rdp,mj_etr,pf_snap,pf_issue_snap,llconly\n");
+  }
+
+  if (mode == "pfrd") {
+    pfrd_row(c, kind, set, way, line, type, llc_only);
+    return;
   }
 
   bool is_access = (kind == 'H' || kind == 'M' || kind == 'G');

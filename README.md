@@ -1,7 +1,48 @@
-# ACA Project
+# Prefetcher-Informed Reuse Prediction for Mockingjay
 
-## TODO
-- Try with Berti+ in L1D
+CS683 course project by Sushant Padha. It is a fork of the DPC-4 version of ChampSim. The question is whether state kept by an L2 prefetcher (SPP or SPPAM) can help the Mockingjay LLC replacement policy predict reuse better than the PC alone.
+
+The final policy adds one bit to Mockingjay's PC signature. The bit says whether a prefetch is LLC-only: SPP fills into L2 at path confidence >= 90% and only into the LLC below that. On 10 traces at 50M warmup + 200M instructions with Berti + SPP, this gave a 4.1% geomean speedup over plain Mockingjay and 20.7% lower geomean LLC demand MPKI.
+
+## Setup
+
+We use 1 core, a 3 MB 12-way LLC and one 4800 MT/s DRAM channel (`dpc4/1C.fullBW.baseline.json`). The prefetchers are Berti at L1D and SPP (`spp_dev`) or SPPAM at L2C. For SPPAM we use `berti_plus_minus` and `no_plus_minus`, which behave like plain Berti and no LLC prefetcher but pass SPPAM the same signals as its DPC-4 submission. The LLC policies are LRU, DRRIP and Mockingjay (`replacement/mockingjay`, ported from the authors' code).
+
+## Build and run
+
+Copy `dpc4/1C.fullBW.baseline.json`, set `L2C.prefetcher` to `spp_dev` and `LLC.replacement` to `mockingjay`, then build and run:
+
+```
+scripts/build.sh my_config.json
+scripts/run.sh bin/<executable_name> <trace> f    # f = 50M warmup + 200M sim, t = 10M + 50M
+```
+
+Mockingjay reads these environment variables at startup. All are off by default, so a plain run is the original Mockingjay.
+
+| variable | effect |
+|---|---|
+| `MJ_LLCONLY=1` | hash the LLC-only bit into the signature of prefetches (the final policy) |
+| `MJ_IP0=1` | use a constant instead of the triggering PC in the signature of prefetches (IP-0 vs triggering IP) |
+| `MJ_CLEAN=1` | among lines tied for the largest predicted reuse distance, evict a clean one first |
+
+The cache sets `CACHE::llc_only` before each replacement call (`src/cache.cc`). It is true when no upper-level cache waits for the data. Mockingjay reads it through `intern_->llc_only`.
+
+## Logging and analysis
+
+Setting `MJ_LOG=<file>` makes the LLC write one CSV row per lookup and fill on Mockingjay's 64 sampled sets. A row holds the PC, line, Mockingjay's signature and predictions, prefetcher snapshots and the LLC-only bit. `MJ_LOG_ALL=1` logs every set. `MJ_LOG_MODE=pfrd` writes only the reuse distance of each LLC prefetch fill, split by the LLC-only bit. The log code is in `inc/pf_snap.h`.
+
+The scripts in `scripts/` read these logs:
+
+- `optimum.py` replays the logged stream under MIN, Flex-MIN and Demand-MIN and labels each access keep or drop.
+- `headroom.py` splits Mockingjay's misses by cause and counts how many demand misses MIN, Flex-MIN and Demand-MIN would avoid.
+- `auc.py` scores a feature by the AUC gain over the PC signature for predicting Flex-MIN's keep label (trained on the first half of the log, tested on the second).
+- `features.py` runs that test for every SPP and SPPAM feature and plots the gains.
+
+`llclogs/mj_spp/` and `llclogs/mj_sppam/` hold gzipped logs for the 10 traces at 50M + 200M. `llclogs/mj_sppam_short/` holds older 10M + 50M SPPAM logs for 4 traces, and `mj_spp_llconly/` holds 10M + 50M logs with the LLC-only bit in the signature.
+
+## Limits
+
+All results are single-core on 10 traces. The offline analysis covers only the 64 sampled sets. The oracle policies assume prefetches are free and instant, so they ignore latency and DRAM bandwidth.
 
 ---
 

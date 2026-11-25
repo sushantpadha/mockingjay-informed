@@ -37,6 +37,12 @@ struct mockingjay : public champsim::modules::replacement {
 
   unordered_map<uint32_t, int> rdp;
 
+  // toggles (default off)
+  static bool env_on(const char* name) { const char* e = std::getenv(name); return e != nullptr && *e != '0'; }
+  const bool mj_llconly = env_on("MJ_LLCONLY"); // prefetch signature also hashes the request's LLC-only bit (intern_->llc_only)
+  const bool mj_ip0 = env_on("MJ_IP0");         // prefetch signature uses a constant instead of the triggering PC
+  const bool mj_clean = env_on("MJ_CLEAN");     // among lines tied for the largest |ETR|, evict a clean one first
+
   vector<int> current_timestamp; // current_timestamp[set]
 
   struct SampledCacheLine {
@@ -79,9 +85,13 @@ struct mockingjay : public champsim::modules::replacement {
     return _returnVal;
   }
 
-  // as it is
-  // TODO POLICY: may change later to incorporate more prefetcher-added bits
+  // same as the original, plus MJ_IP0 / MJ_LLCONLY for prefetches
   uint64_t get_pc_signature(uint64_t pc, bool hit, bool prefetch, uint32_t core) {
+    if (prefetch && mj_ip0)
+      // murmurhash2's constant
+      pc = 0x5bd1e995u ^ (mj_llconly && intern_->llc_only);
+    else if (prefetch && mj_llconly)
+      pc = (pc << 1) | intern_->llc_only;
     if (NUM_CPUS == 1) {
       pc = pc << 1;
       if (hit) {
