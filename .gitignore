@@ -45,3 +45,5 @@ my_notes/**
 !my_notes/**/
 
 # data/ will be the tracked version
+.serena/
+.agents/memory/local/
